@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: shellcheck (warnings and errors)
         run: shellcheck -S warning run.sh scripts/*.sh scripts/termux/*.sh
       - name: Python syntax
@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       # Stage 0 prefers the slim toolchain-v2 release and falls back to v1;
       # keying the cache on which one is published makes CI move to v2 as
@@ -49,7 +49,7 @@ jobs:
           fi
 
       - name: Cache the toolchain archive (keyed on the release and its pinned hash)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: archives/pkmn-ER-toolchain.zip
           key: toolchain-archive-${{ steps.archive.outputs.release }}-${{ hashFiles('archives/SHA256SUMS') }}
@@ -79,7 +79,7 @@ jobs:
           }
 
       - name: Upload ROM (x86_64 toolchain)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: pokeemerald_modern
           path: modules/06-eliteredux-source/pokeemerald_modern.gba
@@ -87,7 +87,7 @@ jobs:
 
       - name: Upload boot-test frames
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: boot-frames
           path: logs/boot/*.bmp
@@ -101,7 +101,7 @@ jobs:
     needs: build
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       # Stage 0 prefers the slim toolchain-v2 release and falls back to v1;
       # keying the cache on which one is published makes CI move to v2 as
@@ -118,7 +118,7 @@ jobs:
           fi
 
       - name: Cache the toolchain archive (keyed on the release and its pinned hash)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: archives/pkmn-ER-toolchain.zip
           key: toolchain-archive-${{ steps.archive.outputs.release }}-${{ hashFiles('archives/SHA256SUMS') }}
@@ -171,14 +171,14 @@ jobs:
           grep -E 'EWRAM|IWRAM|ROM:' logs/build.log | tail -3
 
       - name: Upload ROM (aarch64-native toolchain)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: pokeemerald_modern-native-arm64
           path: modules/06-eliteredux-source/pokeemerald_modern.gba
           if-no-files-found: warn
 
       - name: Download the x86_64-toolchain ROM
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: pokeemerald_modern
           path: /tmp/x86rom
