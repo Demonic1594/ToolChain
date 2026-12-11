@@ -34,11 +34,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache the toolchain archive (keyed on its pinned hash)
+      # Stage 0 prefers the slim toolchain-v2 release and falls back to v1;
+      # keying the cache on which one is published makes CI move to v2 as
+      # soon as it exists instead of reusing a cached v1 archive.
+      - name: Which toolchain archive is published
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/releases/tags/toolchain-v2" >/dev/null 2>&1; then
+            echo "release=v2" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=v1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache the toolchain archive (keyed on the release and its pinned hash)
         uses: actions/cache@v4
         with:
           path: archives/pkmn-ER-toolchain.zip
-          key: toolchain-archive-${{ hashFiles('archives/SHA256SUMS') }}
+          key: toolchain-archive-${{ steps.archive.outputs.release }}-${{ hashFiles('archives/SHA256SUMS') }}
 
       - name: Install host prerequisites
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libpng-dev libavcodec60 libavfilter9 libavformat60 libavutil58 libswresample4 libswscale7 libpostproc57
@@ -89,11 +103,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache the toolchain archive (keyed on its pinned hash)
+      # Stage 0 prefers the slim toolchain-v2 release and falls back to v1;
+      # keying the cache on which one is published makes CI move to v2 as
+      # soon as it exists instead of reusing a cached v1 archive.
+      - name: Which toolchain archive is published
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/releases/tags/toolchain-v2" >/dev/null 2>&1; then
+            echo "release=v2" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=v1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache the toolchain archive (keyed on the release and its pinned hash)
         uses: actions/cache@v4
         with:
           path: archives/pkmn-ER-toolchain.zip
-          key: toolchain-archive-${{ hashFiles('archives/SHA256SUMS') }}
+          key: toolchain-archive-${{ steps.archive.outputs.release }}-${{ hashFiles('archives/SHA256SUMS') }}
 
       - name: Install host prerequisites
         run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential libpng-dev libgmp10 libmpfr6 libmpc3 libisl23 zlib1g unzip wget cmake git openjdk-17-jre-headless
