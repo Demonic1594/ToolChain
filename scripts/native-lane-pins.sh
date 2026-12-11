@@ -7,7 +7,7 @@
 # Arm GNU Toolchain 13.2.rel1, aarch64-hosted arm-none-eabi (same compiler
 # snapshot as the bundled x86_64 one - the reason the lane is byte-identical).
 ARM_TC_URL="https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/arm-gnu-toolchain-13.2.rel1-aarch64-arm-none-eabi.tar.xz"
-ARM_TC_SHA256="${ARM_TC_SHA256:-}"   # empty: check against Arm's published .sha256asc only
+ARM_TC_SHA256="${ARM_TC_SHA256:-8fd8b4a0a8d44ab2e195ccfbeef42223dfb3ede29d80f14dcf2183c34b8d199a}"   # equals Arm's published .sha256asc (checked in CI 2026-12-11)
 
 # protoc 29.2, official arm64 prebuilt (codegen pipeline)
 PROTOC_URL="https://github.com/protocolbuffers/protobuf/releases/download/v29.2/protoc-29.2-linux-aarch_64.zip"
