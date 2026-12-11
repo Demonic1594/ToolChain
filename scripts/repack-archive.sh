@@ -36,6 +36,7 @@ if [ "$GOT" != "$V1_SHA" ] && [ "${REPACK_ANY_INPUT:-0}" != 1 ]; then
     exit 1
 fi
 
+mkdir -p "$(dirname "$OUT")"
 python3 - "$IN" "$OUT.tmp" "$ROOT/THIRD_PARTY_NOTICES.md" <<'PY'
 import re, shutil, sys, zipfile
 
