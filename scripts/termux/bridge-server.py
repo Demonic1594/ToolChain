@@ -132,8 +132,11 @@ class Handler(BaseHTTPRequestHandler):
             cmd = req.get("cmd", "")
             if not isinstance(cmd, str) or not cmd.strip():
                 return self._json(400, {"error": "empty cmd"})
-            timeout = min(int(req.get("timeout", 3600)), 4 * 3600)
-            cwd = ws_path(req.get("cwd", "."))
+            try:
+                timeout = min(int(req.get("timeout", 3600)), 4 * 3600)
+                cwd = ws_path(req.get("cwd", "."))
+            except (ValueError, TypeError, PermissionError) as e:
+                return self._json(400, {"error": str(e)})
             env = dict(os.environ)
             # Termux login shells inject bionic LD_PRELOAD/LD_LIBRARY_PATH
             # (termux-exec); they poison every glibc binary the native lane
