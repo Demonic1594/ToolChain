@@ -9,7 +9,7 @@ done
 CODE=$(grep -o "MAKE_EXIT=[0-9]*" "$ROOT/logs/build.log" | tail -1 | cut -d= -f2)
 echo "build finished MAKE_EXIT=$CODE at $(date -u '+%H:%M:%S')" >> "$LOG"
 if [ "$CODE" = "0" ]; then
-  ./run.sh --only verify >> "$LOG" 2>&1
+  "$ROOT/run.sh" --only verify >> "$LOG" 2>&1
   echo "verify exit=$? at $(date -u '+%H:%M:%S')" >> "$LOG"
 else
   echo "build failed - skipping verify" >> "$LOG"

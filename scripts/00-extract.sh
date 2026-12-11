@@ -12,6 +12,8 @@ if [ -d "$ROOT/modules/06-eliteredux-source" ] && [ "$FORCE" -eq 0 ]; then
 fi
 
 EXPECT=$(sed -n 's/^# joined-sha256=//p' "$ARCH/SHA256SUMS")
+# The older, larger v1 archive (and its split parts) is still accepted.
+EXPECT_V1=$(sed -n 's/^# v1-joined-sha256=//p' "$ARCH/SHA256SUMS")
 ZIP="$ARCH/pkmn-ER-toolchain.zip"
 if [ -f "$ZIP" ]; then
     echo "[00] Using existing joined archive: $ZIP"
@@ -21,17 +23,37 @@ elif ls "$ARCH"/pkmn-ER-toolchain.zip.part-* >/dev/null 2>&1; then
     echo "[00] Joining parts..."
     cat "$ARCH"/pkmn-ER-toolchain.zip.part-* > "$ZIP"
 else
-    URL="${TOOLCHAIN_ARCHIVE_URL:-https://github.com/Demonic1594/ToolChain/releases/download/toolchain-v1/pkmn-ER-toolchain.zip}"
-    echo "[00] No local archive - downloading $URL"
+    # Slim v2 first; the v1 release stays as the fallback (the v2 release is
+    # created by the "publish slim archive" workflow and may not exist yet).
+    BASE="https://github.com/Demonic1594/ToolChain/releases/download"
+    if [ -n "${TOOLCHAIN_ARCHIVE_URL:-}" ]; then
+        URLS=("$TOOLCHAIN_ARCHIVE_URL")
+    else
+        URLS=("$BASE/toolchain-v2/pkmn-ER-toolchain.zip" "$BASE/toolchain-v1/pkmn-ER-toolchain.zip")
+    fi
     command -v curl >/dev/null || { echo "[00] ERROR: curl needed to download the toolchain (or provide archives/ parts)"; exit 1; }
     mkdir -p "$ARCH"
-    curl -fL --retry 3 --retry-delay 5 -o "$ZIP.tmp" "$URL" || { echo "[00] ERROR: download failed"; rm -f "$ZIP.tmp"; exit 1; }
-    mv "$ZIP.tmp" "$ZIP"
+    for URL in "${URLS[@]}"; do
+        echo "[00] No local archive - downloading $URL"
+        if curl -fL --retry 3 --retry-delay 5 -o "$ZIP.tmp" "$URL"; then
+            mv "$ZIP.tmp" "$ZIP"
+            break
+        fi
+        rm -f "$ZIP.tmp"
+        echo "[00] download failed: $URL"
+    done
+    [ -f "$ZIP" ] || { echo "[00] ERROR: could not download the toolchain archive"; exit 1; }
 fi
 
 echo "[00] Verifying joined archive hash..."
 GOT=$(sha256sum "$ZIP" | cut -d' ' -f1)
-[ "$EXPECT" = "$GOT" ] || { echo "[00] ERROR: joined hash mismatch"; exit 1; }
+if [ "$GOT" = "$EXPECT" ]; then
+    echo "[00] archive hash OK (v2)"
+elif [ -n "$EXPECT_V1" ] && [ "$GOT" = "$EXPECT_V1" ]; then
+    echo "[00] archive hash OK (older v1 archive; v2 drops the unused agbcc/ROM/jmods)"
+else
+    echo "[00] ERROR: archive hash mismatch (got $GOT)"; exit 1
+fi
 
 [ -d "$ROOT/modules/.backup" ] && echo "[00] NOTE: backups from a previous --force live in modules/.backup/"
 mkdir -p "$STAGING"

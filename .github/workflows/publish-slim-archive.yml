@@ -1,0 +1,71 @@
+name: publish slim archive
+
+# Run by hand (Actions > publish slim archive > Run workflow). Downloads the
+# toolchain-v1 archive, rebuilds the slim v2 archive with
+# scripts/repack-archive.sh, checks it against the v2 hash pinned in
+# archives/SHA256SUMS, and publishes it as the toolchain-v2 release.
+# Nothing is deleted: toolchain-v1 and the older releases stay as they are.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-slim-archive
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stop if toolchain-v2 already exists
+        run: |
+          if gh release view toolchain-v2 >/dev/null 2>&1; then
+            echo "toolchain-v2 already exists - nothing to do."
+            exit 1
+          fi
+
+      - name: Download and verify the v1 archive
+        run: |
+          curl -fL --retry 3 --retry-delay 5 -o archives/pkmn-ER-toolchain.zip \
+            https://github.com/Demonic1594/ToolChain/releases/download/toolchain-v1/pkmn-ER-toolchain.zip
+          want=$(sed -n 's/^# v1-joined-sha256=//p' archives/SHA256SUMS)
+          echo "$want  archives/pkmn-ER-toolchain.zip" | sha256sum -c -
+
+      - name: Repack (must match the pinned v2 hash)
+        run: bash scripts/repack-archive.sh archives/pkmn-ER-toolchain.zip /tmp/v2/pkmn-ER-toolchain.zip
+
+      - name: Smoke-test the slim archive (extract + toolchain selftest)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpng-dev libavcodec60 libavfilter9 libavformat60 libavutil58 libswresample4 libswscale7 libpostproc57
+          mv /tmp/v2/pkmn-ER-toolchain.zip archives/pkmn-ER-toolchain.zip
+          ./run.sh --only extract --force && ./run.sh --only exec-bits
+          bash scripts/selftest.sh
+          mv archives/pkmn-ER-toolchain.zip /tmp/v2/pkmn-ER-toolchain.zip
+
+      - name: Publish the toolchain-v2 release
+        run: |
+          sha=$(sha256sum /tmp/v2/pkmn-ER-toolchain.zip | cut -d' ' -f1)
+          cat > /tmp/v2/notes.md <<NOTES
+          Slim toolchain archive. Same compilers and tools as toolchain-v1, and
+          the ROM it builds is byte-identical.
+
+          Removed: the unused agbcc compiler, the prebuilt game ROMs
+          (reference-roms and the build outputs inside the game source),
+          jdk-21/jmods and the static libpython. Added THIRD_PARTY_NOTICES.md
+          with every bundled component, its license and where its source is.
+
+          sha256 \`$sha\`
+
+          Stage 0 of run.sh downloads this automatically and still accepts v1.
+          NOTES
+          gh release create toolchain-v2 /tmp/v2/pkmn-ER-toolchain.zip \
+            --target "$GITHUB_SHA" --title "Toolchain package v2 (slim)" \
+            --notes-file /tmp/v2/notes.md

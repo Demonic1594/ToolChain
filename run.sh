@@ -42,8 +42,9 @@ Stages:
   2  01b-wrap-x86_64      aarch64 hosts only: qemu shim-wrap x86_64 binaries
   3  01c-apply-patches    copy patches/eliteredux-source/ overlay into modules/
   4  02-env               build devkitARM shim, verify toolchain env
-  5  03-build             make -j1 in eliteredux-source (waits, 15-30+ min)
-  6  04-verify            data assertions + mGBA boot test of the built ROM
+  5  03-build             make in eliteredux-source and wait for it (jobs:
+                          ER_BUILD_JOBS, default nproc on x86_64, 3 on aarch64)
+  6  04-verify            data assertions, ROM sha256, mGBA boot test (blank-screen check)
 
 Standalone helpers (not stages):
   scripts/selftest.sh          smoke-test every toolchain component (~1 min)

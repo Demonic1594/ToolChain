@@ -7,7 +7,7 @@ Expected: full rebuild ~20 min → ~6-8 min.
 
 ## What's in place (verified)
 
-- `scripts/fetch-arm64-glibc-root.sh` → `modules/91-arm64-glibc-root/`:
+- `scripts/fetch-arm64-glibc-root.py` → `modules/91-arm64-glibc-root/`:
   minimal trixie arm64 glibc runtime (loader + libc/libstdc++/gmp/mpfr/
   mpc/isl/zlib, dependency-closed, ~40 MB). Works.
 - `modules/10-native-gcc/`: Arm's aarch64-hosted arm-none-eabi 13.2.rel1,
@@ -45,7 +45,7 @@ The exact same layout should run fine on any non-PRoot aarch64 Linux.
 ## Where to pick this up
 
 1. **GitHub arm64 runners** (free for public repos: `ubuntu-24.04-arm`):
-   extract the toolchain, run `scripts/fetch-arm64-glibc-root.sh`, patchelf
+   extract the toolchain, run `scripts/fetch-arm64-glibc-root.py`, patchelf
    as in this branch, and add a CI job that builds with the native lane.
    If the resulting ROM is byte-identical to the x86-64 build (same 13.2
    .rel1 snapshot — plausible), the lane is proven and this branch can

@@ -12,7 +12,7 @@ if [ -z "$SRC" ]; then
     exit 1
 fi
 
-cd "$TC/modules/06-eliteredux-source"
+cd "$TC/modules/06-eliteredux-source" || exit 1
 
 unset LD_PRELOAD LD_LIBRARY_PATH
 export PATH="$TC/devkitARM/bin:$PATH"

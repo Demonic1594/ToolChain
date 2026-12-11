@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # One-shot: fetch the arm64 glibc runtime for the native GCC fast lane.
-import gzip, io, lzma, os, re, subprocess, sys, tarfile, time, urllib.request
+import gzip, hashlib, io, lzma, os, re, subprocess, sys, tarfile, time, urllib.request
 
-MIRROR = "https://deb.debian.org/debian"
+MIRROR = os.environ.get("DEB_MIRROR", "https://deb.debian.org/debian")
 SUITE = "trixie"
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "modules", "91-arm64-glibc-root")
@@ -31,7 +31,7 @@ want = {}
 def add(name):
     if name not in index or name in want:
         return
-    want[name] = index[name]["Filename"]
+    want[name] = (index[name]["Filename"], index[name].get("SHA256", ""))
     for dep in index[name].get("Depends", "").split(","):
         first = dep.strip().split("|")[0].strip()
         base = re.split(r"\s*\(", first)[0].strip()
@@ -64,8 +64,14 @@ def extract_deb(deb, dest):
         off += 60 + size + (size & 1)
 
 for name in sorted(want):
+    fn, sha = want[name]
     print(f"fetch {name}", flush=True)
-    extract_deb(urllib.request.urlopen(f"{MIRROR}/{want[name]}").read(), OUT)
+    data = urllib.request.urlopen(f"{MIRROR}/{fn}").read()
+    got = hashlib.sha256(data).hexdigest()
+    if not sha or got != sha:
+        print(f"ERROR: SHA256 mismatch for {fn}: got {got}, index says {sha or 'nothing'}", flush=True)
+        sys.exit(1)
+    extract_deb(data, OUT)
 
 for root, _, files in os.walk(OUT):
     for f in files:

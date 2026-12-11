@@ -126,12 +126,19 @@ export CPLUS_INCLUDE_PATH="$MOD_GCC/include/newlib/c++/$CXXVER:$MOD_GCC/include/
 export JAVA_OPTS="-Xmx4g"
 export MOD_PY MOD_SRC MOD_MGBA_LIBS
 
+# Checked when sourced too (03-build, 04-verify), so a broken tree stops the
+# caller instead of letting make fall back to whatever the host has.
+_er_fail=0
+for _er_d in 01-binutils 02-gcc 03-jdk 04-kotlinc 05-python-mgba 06-eliteredux-source; do
+  [ -d "$PKGROOT/modules/$_er_d" ] || { echo "[02] ERROR: modules/$_er_d missing (run 00-extract)"; _er_fail=1; }
+done
+if [ "$_er_fail" -ne 0 ]; then
+  unset _er_fail _er_d
+  return 1 2>/dev/null || exit 1
+fi
+unset _er_fail _er_d
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  fail=0
-  for d in 01-binutils 02-gcc 03-jdk 04-kotlinc 05-python-mgba 06-eliteredux-source; do
-    [ -d "$PKGROOT/modules/$d" ] || { echo "[02] ERROR: modules/$d missing (run 00-extract)"; fail=1; }
-  done
-  [ "$fail" -eq 0 ] || exit 1
   echo "[02] arm-none-eabi-gcc: $( "$DEVKITARM/bin/arm-none-eabi-gcc" --version 2>/dev/null | head -1 || echo NOT FOUND)"
   echo "[02] as -> $(readlink -f "$DEVKITARM/bin/as" 2>/dev/null)"
   echo "[02] java: $( "$MOD_JDK/bin/java" -version 2>&1 | head -1)"
