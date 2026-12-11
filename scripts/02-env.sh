@@ -10,18 +10,57 @@ MOD_PY="$PKGROOT/modules/05-python-mgba/python3.11-mgba"
 MOD_MGBA_LIBS="$PKGROOT/modules/05-python-mgba/mgba-libs"
 MOD_SRC="$PKGROOT/modules/06-eliteredux-source"
 
-mkdir -p "$PKGROOT/devkitARM/bin"
-ln -sfn "$MOD_GCC"/bin/* "$PKGROOT/devkitARM/bin/" 2>/dev/null
-ln -sfn "$MOD_BINUTILS"/bin/* "$PKGROOT/devkitARM/bin/" 2>/dev/null
-for tool in as ld ar nm objcopy objdump ranlib strip; do
-  ln -sfn "$MOD_BINUTILS/bin/arm-none-eabi-$tool" "$PKGROOT/devkitARM/bin/$tool"
-done
+# ER_ARM_TC=native: use an aarch64-hosted arm-none-eabi toolchain from
+# modules/10-native-gcc/ (e.g. Arm's official 13.2.rel1 aarch64 build) instead
+# of the bundled x86_64 one. On a glibc aarch64 host (CI arm runners, real
+# hardware) this is the fast lane - no qemu, no x86_64 sysroot. On a musl/PRoot
+# host it additionally needs patchelf + the arm64 glibc root (see
+# NATIVE-GCC-STATUS.md; cc1 does not exec under PRoot).
+NATIVE_GCC="$PKGROOT/modules/10-native-gcc"
+if [ "${ER_ARM_TC:-}" = "native" ]; then
+  if [ ! -x "$NATIVE_GCC/bin/arm-none-eabi-gcc" ]; then
+    echo "[02] ERROR: ER_ARM_TC=native but $NATIVE_GCC/bin/arm-none-eabi-gcc missing."
+    return 1 2>/dev/null || exit 1
+  fi
+  export ER_ARM_TC NATIVE_GCC
+  # Target-side link inputs stay 100% from the bundled toolchain: Arm's
+  # official release has no armv4t multilib (GBA arch), and reusing the
+  # trusted newlib/libgcc makes the native lane's ROM byte-comparison hinge
+  # purely on cc1/as output equality. Compilation headers already come from
+  # the bundled tree via CPATH below.
+  NATIVE_TC_LIBDIR="$NATIVE_GCC/lib/gcc/arm-none-eabi/13.2.1"
+  if [ -d "$NATIVE_TC_LIBDIR" ] && [ ! -L "$NATIVE_TC_LIBDIR" ]; then
+    mv "$NATIVE_TC_LIBDIR" "${NATIVE_TC_LIBDIR}.arm-orig" 2>/dev/null || true
+  fi
+  [ -e "$NATIVE_TC_LIBDIR" ] || ln -sfn "$MOD_GCC/lib/gcc/arm-none-eabi/13.2.1" "$NATIVE_TC_LIBDIR"
+  mkdir -p "$NATIVE_GCC/lib/arm-none-eabi"
+  ln -sfn "$MOD_GCC/lib/arm-none-eabi/newlib" "$NATIVE_GCC/lib/arm-none-eabi/newlib"
+else
+  unset NATIVE_GCC
+fi
 
-CXXVER="$(ls "$MOD_GCC/include/newlib/c++/" 2>/dev/null | head -n1)"
+mkdir -p "$PKGROOT/devkitARM/bin"
+if [ "${ER_ARM_TC:-}" = "native" ]; then
+  ln -sfn "$NATIVE_GCC"/bin/* "$PKGROOT/devkitARM/bin/" 2>/dev/null
+  for tool in as ld ar nm objcopy objdump ranlib strip; do
+    ln -sfn "$NATIVE_GCC/bin/arm-none-eabi-$tool" "$PKGROOT/devkitARM/bin/$tool"
+  done
+  CXXVER="$(ls "$MOD_GCC/include/newlib/c++/" 2>/dev/null | head -n1)"
+else
+  ln -sfn "$MOD_GCC"/bin/* "$PKGROOT/devkitARM/bin/" 2>/dev/null
+  ln -sfn "$MOD_BINUTILS"/bin/* "$PKGROOT/devkitARM/bin/" 2>/dev/null
+  for tool in as ld ar nm objcopy objdump ranlib strip; do
+    ln -sfn "$MOD_BINUTILS/bin/arm-none-eabi-$tool" "$PKGROOT/devkitARM/bin/$tool"
+  done
+  CXXVER="$(ls "$MOD_GCC/include/newlib/c++/" 2>/dev/null | head -n1)"
+fi
 export DEVKITARM="$PKGROOT/devkitARM"
 
 ARCH="$(uname -m)"
-if [ "$ARCH" != "x86_64" ]; then
+if [ "${ER_ARM_TC:-}" = "native" ]; then
+  # Native lane: no qemu sysroot, no x86_64 libs in LD_LIBRARY_PATH.
+  unset ER_X86_ROOT ER_X86_LIBS
+elif [ "$ARCH" != "x86_64" ]; then
   ER_X86_ROOT="$PKGROOT/modules/90-x86_64-root"
   if [ ! -x "$ER_X86_ROOT/usr/bin/bash" ] && [ ! -x "$ER_X86_ROOT/bin/bash" ]; then
     echo "[02] ERROR: aarch64 host: x86_64 sysroot missing."
@@ -48,13 +87,26 @@ fi
 # under PRoot ("Failed to mark memory page as executable") - probing -version's
 # exit code skips those automatically. The C toolchain stays qemu-wrapped.
 NATIVE_JDK=""
-if [ "$ARCH" != "x86_64" ]; then
+if [ "$ARCH" != "x86_64" ] || [ "${ER_ARM_TC:-}" = "native" ]; then
   for cand in /usr/lib/jvm/java-17-openjdk /usr/lib/jvm/java-21-openjdk /usr/lib/jvm/*-openjdk; do
     if [ -x "$cand/bin/java" ] && "$cand/bin/java" -version >/dev/null 2>&1; then
       NATIVE_JDK="$(cd "$cand" && pwd)"
       break
     fi
   done
+  # Termux: the JDK lives in its own prefix, not /usr/lib/jvm - fall back to
+  # PATH resolution (pkg-installed openjdk reports 17/21 and runs natively).
+  if [ -z "$NATIVE_JDK" ]; then
+    SYS_JAVA="$(command -v java 2>/dev/null || true)"
+    if [ -n "$SYS_JAVA" ] && "$SYS_JAVA" -version >/dev/null 2>&1; then
+      JV="$("$SYS_JAVA" -version 2>&1 | head -1)"
+      JMAJOR="${JV#*\"}"   # strip up to the opening quote of the version
+      JMAJOR="${JMAJOR%%.*}"
+      case "$JMAJOR" in
+        1[789]|2[0-9]) NATIVE_JDK="$(cd "$(dirname "$SYS_JAVA")/.." && pwd)" ;;
+      esac
+    fi
+  fi
 fi
 if [ -n "$NATIVE_JDK" ]; then
   export PATH="$DEVKITARM/bin:$NATIVE_JDK/bin:$MOD_JDK/bin:$MOD_KOTLINC/bin:$PATH"
