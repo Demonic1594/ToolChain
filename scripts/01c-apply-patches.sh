@@ -22,20 +22,23 @@ if [ ! -d "$PATCHES" ] || [ -z "$(find "$PATCHES" -type f -print -quit 2>/dev/nu
     exit 0
 fi
 
-count=0
 ( cd "$PATCHES/eliteredux-source" 2>/dev/null || exit 0
   find . -type f -print0 ) | while IFS= read -r -d '' rel; do
     rel="${rel#./}"
-    mkdir -p "$SRC/$(dirname "$rel")"
-    cp -f "$PATCHES/eliteredux-source/$rel" "$SRC/$rel"
+    mkdir -p "$SRC/$(dirname "$rel")" && cp -f "$PATCHES/eliteredux-source/$rel" "$SRC/$rel" \
+      || { echo "[01c] ERROR: failed to apply $rel"; exit 1; }
     echo "[01c] applied: $rel"
-    count=$((count+1))
-done
+done || { echo "[01c] ERROR: overlay incomplete - fix the error above and re-run"; exit 1; }
 
-# Verify the overlay actually landed (marker from the codegen fixes)
-if grep -q "BatchGenerator" "$SRC/tools/codegen/makefile" 2>/dev/null; then
-    echo "[01c] codegen overlay verified (batched GENERATE present)"
-else
-    echo "[01c] WARNING: expected codegen overlay marker not found"
+# Verify the overlay actually landed (marker from the codegen fixes). Only an
+# error while the codegen overlay is part of patches/ - a future overlay
+# without it just skips this check.
+if [ -f "$PATCHES/eliteredux-source/tools/codegen/makefile" ]; then
+    if grep -q "BatchGenerator" "$SRC/tools/codegen/makefile" 2>/dev/null; then
+        echo "[01c] codegen overlay verified (batched GENERATE present)"
+    else
+        echo "[01c] ERROR: codegen overlay marker not found in $SRC/tools/codegen/makefile"
+        exit 1
+    fi
 fi
 echo "[01c] patches applied"

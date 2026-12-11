@@ -2,15 +2,43 @@ name: build
 
 on:
   push:
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR cancels the run still in progress.
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck (warnings and errors)
+        run: shellcheck -S warning run.sh scripts/*.sh scripts/termux/*.sh
+      - name: Python syntax
+        run: python3 -m py_compile scripts/*.py scripts/termux/*.py
+
   build:
-    runs-on: ubuntu-latest
+    # A PR from a branch of this repo already ran on push; skip the duplicate.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache the toolchain archive (keyed on its pinned hash)
+        uses: actions/cache@v4
+        with:
+          path: archives/pkmn-ER-toolchain.zip
+          key: toolchain-archive-${{ hashFiles('archives/SHA256SUMS') }}
 
       - name: Install host prerequisites
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libpng-dev libavcodec60 libavfilter9 libavformat60 libavutil58 libswresample4 libswscale7 libpostproc57
@@ -36,9 +64,104 @@ jobs:
             exit 1
           }
 
-      - name: Upload ROM
+      - name: Upload ROM (x86_64 toolchain)
         uses: actions/upload-artifact@v4
         with:
           name: pokeemerald_modern
           path: modules/06-eliteredux-source/pokeemerald_modern.gba
           if-no-files-found: warn
+
+      - name: Upload boot-test frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-frames
+          path: logs/boot/*.bmp
+          if-no-files-found: ignore
+
+  # Native aarch64 fast lane: same tree, same compiler version (Arm 13.2.rel1,
+  # aarch64-hosted) compiled natively on a free arm64 runner. Proves the lane
+  # and byte-compares the ROM against the x86_64 build above.
+  native-arm64:
+    runs-on: ubuntu-24.04-arm
+    needs: build
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the toolchain archive (keyed on its pinned hash)
+        uses: actions/cache@v4
+        with:
+          path: archives/pkmn-ER-toolchain.zip
+          key: toolchain-archive-${{ hashFiles('archives/SHA256SUMS') }}
+
+      - name: Install host prerequisites
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential libpng-dev libgmp10 libmpfr6 libmpc3 libisl23 zlib1g unzip wget cmake git openjdk-17-jre-headless
+
+      - name: Extract toolchain (stage 0 + 1 + patches)
+        run: ./run.sh --only extract && ./run.sh --only exec-bits && ./run.sh --only patches
+
+      - name: Install Arm aarch64-hosted GCC 13.2.rel1
+        run: |
+          # hash-checked: pinned ARM_TC_SHA256, or Arm's published .sha256asc
+          source scripts/native-lane-pins.sh
+          fetch_verified "$ARM_TC_URL" /tmp/arm-tc.tar.xz "$ARM_TC_SHA256"
+          mkdir -p modules/10-native-gcc
+          tar -xJf /tmp/arm-tc.tar.xz -C modules/10-native-gcc --strip-components=1
+          modules/10-native-gcc/bin/arm-none-eabi-gcc --version | head -1
+
+      - name: Replace x86-only host tools with native builds
+        run: |
+          cd modules/06-eliteredux-source
+          # force make to rebuild the in-tree host tools with the host compiler
+          rm -f tools/preproc/preproc tools/gbagfx/gbagfx tools/scaninc/scaninc \
+                tools/mapjson/mapjson tools/mid2agb/mid2agb tools/bin2c/bin2c \
+                tools/jsonproc/jsonproc tools/ramscrgen/ramscrgen \
+                tools/rsfont/rsfont tools/gbafix/gbafix
+          # arm64 protoc 29.2 (official prebuilt) for the codegen pipeline
+          source ../../scripts/native-lane-pins.sh
+          fetch_verified "$PROTOC_URL" /tmp/protoc.zip "$PROTOC_SHA256"
+          unzip -qo /tmp/protoc.zip -d /tmp/protoc bin/protoc
+          cp /tmp/protoc/bin/protoc tools/codegen/protoc && chmod +x tools/codegen/protoc
+          tools/codegen/protoc --version
+          # poryscript has no arm64 release; build 3.6.1 from source (plain Makefile)
+          rm -f tools/poryscript/poryscript tools/poryscript/poryscript.zip
+          clone_poryscript /tmp/porysrc
+          make -C /tmp/porysrc -j"$(nproc)" > /dev/null
+          cp /tmp/porysrc/poryscript tools/poryscript/poryscript
+          tools/poryscript/poryscript -v
+          # rebuild all in-tree host tools natively (the shipped prebuilts are
+          # x86_64; the ROM build itself does not force this target)
+          make tools
+
+      - name: Build with the native toolchain (ER_ARM_TC=native)
+        run: |
+          ER_BUILD_JOBS=$(nproc)
+          export ER_ARM_TC=native ER_BUILD_JOBS
+          ./run.sh --only env
+          ./run.sh --only build || { echo '--- last 40 build log lines ---'; tail -40 logs/build.log; exit 1; }
+          grep -E 'EWRAM|IWRAM|ROM:' logs/build.log | tail -3
+
+      - name: Upload ROM (aarch64-native toolchain)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokeemerald_modern-native-arm64
+          path: modules/06-eliteredux-source/pokeemerald_modern.gba
+          if-no-files-found: warn
+
+      - name: Download the x86_64-toolchain ROM
+        uses: actions/download-artifact@v4
+        with:
+          name: pokeemerald_modern
+          path: /tmp/x86rom
+
+      - name: Byte-compare vs the x86_64-toolchain ROM
+        run: |
+          sha1sum /tmp/x86rom/pokeemerald_modern.gba modules/06-eliteredux-source/pokeemerald_modern.gba
+          if cmp -s /tmp/x86rom/pokeemerald_modern.gba modules/06-eliteredux-source/pokeemerald_modern.gba; then
+            echo "BYTE-IDENTICAL: native aarch64 lane reproduces the x86_64 toolchain ROM exactly."
+          else
+            echo "ROMS DIFFER - native lane output is NOT byte-identical; see NATIVE-GCC-STATUS.md next steps."
+            cmp -l /tmp/x86rom/pokeemerald_modern.gba modules/06-eliteredux-source/pokeemerald_modern.gba | head -10
+            exit 1
+          fi

@@ -3,5 +3,5 @@ devkitARM/
 logs/
 build.log
 *.o
-archives/pkmn-ER-toolchain.zip
+archives/*.zip
 archives/pkmn-ER-toolchain.zip.part-*

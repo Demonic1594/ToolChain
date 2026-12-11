@@ -6,7 +6,7 @@
 # Usage: bash scripts/check-compile.sh src/battle_util.c src/abilities.cc ...   (prints OK or the first errors)
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/02-env.sh" >/dev/null 2>&1
-cd "$ROOT/modules/06-eliteredux-source"
+cd "$ROOT/modules/06-eliteredux-source" || exit 1
 P=arm-none-eabi-
 CPPF="-iquote include -iquote gflib -Wno-trigraphs -DMODERN=1"
 CF="-Wall -Wextra -Werror -Wno-int-in-bool-context -Wno-missing-braces -Wno-unused-parameter -Wno-switch -Wno-unused-local-typedefs -Wno-missing-field-initializers -Wno-ignored-qualifiers -Wno-sign-compare -mthumb -mthumb-interwork -O2 -mabi=apcs-gnu -mtune=arm7tdmi -march=armv4t -fshort-enums -fno-toplevel-reorder -Wno-unused-function -Wno-pointer-sign -Wno-unused-label -std=gnu2x -Wno-builtin-declaration-mismatch -fno-strict-aliasing"

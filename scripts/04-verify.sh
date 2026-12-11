@@ -28,23 +28,39 @@ fi
 
 ROM="$ROOT/logs/verify.gba"
 cp "$ROM_SRC" "$ROM"
-TITLE=$(python3 -c "print(open('$ROM','rb').read(0xB0)[0xA0:0xAC].decode('ascii',errors='replace').rstrip())")
-echo "[04] ROM title: '$TITLE'"
-
-FRAMES="${FRAMES:-2500}"
-echo "[04] Running mGBA boot test ($FRAMES frames)..."
-"$MOD_PY/bin/python3.11" - "$ROM" "$FRAMES" <<'PY'
+TITLE=$(python3 - "$ROM" <<'PY'
 import sys
-import mgba.core, mgba.log
-mgba.log.silence()
-rom, frames = sys.argv[1], int(sys.argv[2])
-core = mgba.core.load_path(rom)
-core.autoload_save()
-core.reset()
-for i in range(frames):
-    core.run_frame()
-print(f"[04] ran {frames} frames without crash")
+print(open(sys.argv[1], "rb").read(0xB0)[0xA0:0xAC].decode("ascii", errors="replace").rstrip())
 PY
+)
+echo "[04] ROM title: '$TITLE'"
+SHA=$(sha256sum "$ROM" | cut -d' ' -f1)
+echo "$SHA  pokeemerald_modern.gba" > "$ROOT/logs/rom.sha256"
+echo "[04] ROM sha256: $SHA"
+
+# Boot test via scripts/boottest.py: runs FRAMES frames, saves screenshots to
+# logs/boot/, and fails when the final frame is (near-)blank - a ROM that
+# boots to a black screen used to pass the old "no crash" check.
+FRAMES="${FRAMES:-2500}"
+BOOTDIR="$ROOT/logs/boot"
+rm -rf "$BOOTDIR"
+echo "[04] Running mGBA boot test ($FRAMES frames)..."
+"$MOD_PY/bin/python3.11" "$ROOT/scripts/boottest.py" "$ROM" "$BOOTDIR" "$FRAMES"
 
 ROM_END=$(stat -c %s "$ROM")
-echo "[04] VERIFY OK - ROM boots ($ROM_END bytes, $FRAMES frames)"
+echo "[04] VERIFY OK - ROM boots and renders ($ROM_END bytes, $FRAMES frames, sha256 $SHA)"
+
+# CI: put the ROM hash on the run's summary page (determinism is a project
+# claim - this makes it visible run to run).
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### ROM"
+    echo ""
+    echo "| | |"
+    echo "|---|---|"
+    echo "| title | \`$TITLE\` |"
+    echo "| size | $ROM_END bytes |"
+    echo "| sha256 | \`$SHA\` |"
+    echo "| boot test | $FRAMES frames, final frame rendered |"
+  } >> "$GITHUB_STEP_SUMMARY"
+fi

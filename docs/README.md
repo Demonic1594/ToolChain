@@ -11,7 +11,7 @@ the pipeline itself (`run.sh`, stages, archive layout).
 | [README-SETUP.md](README-SETUP.md) | Getting the toolchain running: extraction, environment, building, every build gotcha that actually happened, packaging notes |
 | [README-CODEGEN.md](README-CODEGEN.md) | The textproto → C data pipeline: where to edit game data, string length limits, jar targets, determinism, failure modes + recovery |
 | [project/](project/) | Everything about the game changes themselves — start at its [index](project/README.md) |
-| [project/fixes.md](project/fixes.md) | Source fixes 3-93, grouped by discovery pass, with verification status |
+| [project/fixes.md](project/fixes.md) | Source fixes 3-33 from the original package (current list: `eliteredux-source` branch), grouped by discovery pass, with verification status |
 | [project/game-changes.md](project/game-changes.md) | Shedinja + SabreVoir reworks, custom abilities, Wonder Guard hardening, learnset tables + editing gotchas |
 | [project/cheats.md](project/cheats.md) | Emulator-verified cheat codes (stat stages, always-crit, noclip) |
 | [project/testing.md](project/testing.md) | mGBA harness: boot tests, save states, memory R/W, struct-offset derivation, calling game functions |

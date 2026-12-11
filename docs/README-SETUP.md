@@ -53,13 +53,13 @@ do any of this by hand — `./run.sh` runs stages 0-2 for you.
 | `modules/06-eliteredux-source/` | The patched Elite Redux source tree (the `upcoming` branch — see below). **v2.65.2.3b** plus the fix batches documented in [project/fixes.md](project/fixes.md) |
 | `modules/02-gcc/` | Modern ARM cross-compiler (GCC 13.2), trimmed to just the parts actually used (removed ~2.7 GB of unused Cortex-M/R multilib variants) |
 | `modules/01-binutils/` | ARM assembler/linker/objcopy/etc (matches the gcc version) |
-| `modules/08-agbcc/` | The legacy compiler the project's `INSTALL.md` mentions — built from source, but **not what works** for this codebase (see below) |
+| `modules/08-agbcc/` | (v1 archive only) The legacy compiler the project's `INSTALL.md` mentions — built from source, but **not what works** for this codebase (see below) |
 | `modules/03-jdk/` | JDK 21 (java + javac) for the proto codegen tool; on aarch64 a native host JDK ≥ 17 is preferred instead (see [README-CODEGEN.md](README-CODEGEN.md)) |
 | `modules/04-kotlinc/` | Kotlin compiler — also needed for the codegen tool |
 | `modules/05-python-mgba/python3.11-mgba/` | Custom-built Python 3.11 with `mgba`, `cffi`, and `capstone` — a full scriptable GBA emulator for testing |
 | `modules/05-python-mgba/mgba-libs/` | The actual `libmgba.so` + dependencies the Python bindings need at runtime |
 | `modules/07-tools-notes/` | Emulator test scripts, the C stub examples used for cheats / calling game functions (see [project/](project/)), plus `check-compile.sh` — compiles single files with the exact Makefile flags in seconds. Repo-tracked copy (survives `--force` re-extraction): `scripts/check-compile.sh` |
-| `modules/09-reference-roms/` | An older reference ROM; carried fixes 5-9 only, useful for historical comparison |
+| `modules/09-reference-roms/` | (v1 archive only) An older reference ROM; carried fixes 5-9 only, useful for historical comparison |
 | `scripts/02-env.sh` | Builds the unified toolchain dir + exports all env vars. **Source it, don't execute it.** |
 | `scripts/01-restore-exec-bits.sh` | Restores executable bits after a Python-based extraction and touches prebuilt host tools. Run with `bash`, not `source` |
 
@@ -172,11 +172,19 @@ package.
 
 ## Packaging notes
 
-The toolchain ships as one **LZMA-compressed zip (~447 MB)**, served as the
-`toolchain-v1` GitHub Release asset; `scripts/00-extract.sh` downloads it on
-demand (`TOOLCHAIN_ARCHIVE_URL` to override) and SHA256-verifies it against
-the committed `archives/SHA256SUMS` before extraction. Local parts or a
-joined zip are honored when present.
+The toolchain ships as one **LZMA-compressed zip**, served as a GitHub
+Release asset: the slim v2 archive (~300 MB, `toolchain-v2`) or the original
+v1 (~447 MB, `toolchain-v1`). `scripts/00-extract.sh` downloads v2 when the
+release exists and falls back to v1 (`TOOLCHAIN_ARCHIVE_URL` to override),
+and SHA256-verifies it against the committed `archives/SHA256SUMS` before
+extraction. Local v1 parts or a joined zip are honored when present.
+
+v2 is v1 minus what the build never reads or should not redistribute:
+`agbcc/`, `reference-roms/`, the prebuilt `pokeemerald_modern.*` outputs and
+save files, `jdk-21/jmods/` (only `jlink` uses them) and the static
+`libpython3.11.a`; plus `THIRD_PARTY_NOTICES.md`. `scripts/repack-archive.sh`
+makes it deterministically from v1, and the manual "publish slim archive"
+workflow builds, checks and publishes it.
 
 Why LZMA: the raw unpacked toolchain is ~1.3-1.5 GB of already-compiled
 ELF binaries, jars and archives; DEFLATE (`zip -9`) bottoms out ~630 MB

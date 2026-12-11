@@ -37,7 +37,7 @@ if [ -d "$OUT" ]; then
 fi
 mkdir -p "$OUT"
 python3 - "$MIRROR" "$SUITE" "$OUT" <<'PY'
-import sys, gzip, io, os, re, tarfile, urllib.request
+import sys, gzip, hashlib, io, os, re, tarfile, urllib.request
 
 mirror, suite, out = sys.argv[1], sys.argv[2], sys.argv[3]
 pkgs = ["libc6", "libgcc-s1", "libstdc++6", "zlib1g", "libzstd1",
@@ -85,7 +85,7 @@ def add(name):
                 break
     if c in want or c not in index:
         return
-    want[canon(name)] = index[c]["Filename"]
+    want[canon(name)] = (index[c]["Filename"], index[c].get("SHA256", ""))
     for dep in index[c].get("Depends", "").split(","):
         dep = dep.strip()
         if not dep:
@@ -120,10 +120,19 @@ def extract_deb(deb_bytes, dest):
             return name
     raise RuntimeError("no data.tar member")
 
-for p in sorted(want):
-    fn = want[p]
-    url = f"{mirror}/{fn}"
+def fetch_verified(url, sha):
+    # The index came over HTTPS from the mirror; every .deb must match the
+    # SHA256 the index lists for it (what apt/debootstrap check too).
     data = urllib.request.urlopen(url).read()
+    got = hashlib.sha256(data).hexdigest()
+    if not sha or got != sha:
+        sys.exit(f"[fetch-root] ERROR: SHA256 mismatch for {url}: got {got}, index says {sha or 'nothing'}")
+    return data
+
+for p in sorted(want):
+    fn, sha = want[p]
+    url = f"{mirror}/{fn}"
+    data = fetch_verified(url, sha)
     member = extract_deb(data, out)
     print(f"[fetch-root] {p}: {os.path.basename(fn)} ({member})")
 
@@ -181,7 +190,7 @@ PYMT="$ROOT/modules/05-python-mgba/python3.11-mgba/bin/python3.11"
 if [ -x "$PYMT" ]; then
   echo "[fetch-root] phase 2: ffmpeg 6.1 (noble) for the mgba harness..."
   python3 - "$OUT" "$MGBA_LIBS" "$PYMT" <<'PY'
-import gzip, io, os, re, subprocess, sys, tarfile, urllib.request
+import gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile, urllib.request
 
 out, mgba, pymt = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
 
@@ -189,19 +198,24 @@ idx = {}
 def load(root, url):
     raw = gzip.decompress(urllib.request.urlopen(url).read()).decode()
     for stanza in raw.split("\n\n"):
-        p = fn = None
+        p = fn = sha = None
         for l in stanza.splitlines():
             if l.startswith("Package: "): p = l[9:].strip()
             elif l.startswith("Filename: "): fn = l[10:].strip()
-            if p and fn: break
-        if p and fn and p not in idx: idx[p] = root + fn
+            elif l.startswith("SHA256: "): sha = l[8:].strip()
+            if p and fn and sha: break
+        if p and fn and sha and p not in idx: idx[p] = (root + fn, sha)
 load("https://deb.debian.org/debian/", "https://deb.debian.org/debian/dists/trixie/main/binary-amd64/Packages.gz")
-load("http://archive.ubuntu.com/ubuntu/", "http://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz")
-load("http://archive.ubuntu.com/ubuntu/", "http://archive.ubuntu.com/ubuntu/dists/noble/universe/binary-amd64/Packages.gz")
+load("https://archive.ubuntu.com/ubuntu/", "https://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.gz")
+load("https://archive.ubuntu.com/ubuntu/", "https://archive.ubuntu.com/ubuntu/dists/noble/universe/binary-amd64/Packages.gz")
 low = {p.lower(): p for p in idx}
 
-def ex(url):
+def ex(entry):
+    url, sha = entry
     deb = urllib.request.urlopen(url).read()
+    got = hashlib.sha256(deb).hexdigest()
+    if got != sha:
+        sys.exit(f"[fetch-root] ERROR: SHA256 mismatch for {url}: got {got}, index says {sha}")
     off = 8
     while off + 60 <= len(deb):
         hdr = deb[off:off + 60]
@@ -271,7 +285,7 @@ pymt_elf = pymt + ".x86_64"
 if os.path.exists(pymt_elf):
     pymt = pymt_elf
 for rnd in range(25):
-    r = subprocess.run(["/usr/bin/qemu-x86_64", "-L", out, pymt, "-c", "import mgba.core"],
+    r = subprocess.run([shutil.which("qemu-x86_64") or "qemu-x86_64", "-L", out, pymt, "-c", "import mgba.core"],
                        capture_output=True, text=True, env=env)
     if r.returncode == 0:
         print(f"[fetch-root] mgba import OK after {rnd} resolver rounds")

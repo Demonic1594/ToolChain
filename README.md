@@ -12,7 +12,10 @@ ROM with one command.
 Runs **natively on x86-64** (any Linux sandbox, CI runner, or PC) and
 **transparently under qemu emulation on aarch64** (e.g. an Android phone in
 a PRoot/Alpine environment) with the exact same verified GCC 13.2 toolchain
-— no compiler-version drift between machines.
+(Ubuntu's `gcc-arm-none-eabi 15:13.2.rel1-2` build) — no compiler-version
+drift between machines. On aarch64 there is also a faster **native lane**
+(`ER_ARM_TC=native`, Arm's aarch64-hosted 13.2.rel1) that CI proves
+byte-identical to the x86-64 build; see [Native aarch64 lane](#native-aarch64-lane).
 
 ## Quick start
 
@@ -20,10 +23,12 @@ a PRoot/Alpine environment) with the exact same verified GCC 13.2 toolchain
 ./run.sh                # full pipeline: extract -> prep -> env -> build -> verify
 ```
 
-That is all. First run without a local archive downloads ~447 MB from the
-`toolchain-v1` release (SHA256-verified before extraction). The ROM lands
-in `modules/06-eliteredux-source/pokeemerald_modern.gba` and stage 5
-boot-tests it in the bundled scriptable mGBA (2500 frames).
+That is all. First run without a local archive downloads the toolchain
+archive (SHA256-verified before extraction): the slim ~300 MB `toolchain-v2`
+release when it exists, otherwise the ~447 MB `toolchain-v1` release. The ROM lands
+in `modules/06-eliteredux-source/pokeemerald_modern.gba` and stage 6
+boot-tests it in the bundled scriptable mGBA (2500 frames, failing on a
+crash or a blank screen) and prints the ROM's sha256.
 
 One-time prerequisites by host arch:
 
@@ -39,13 +44,13 @@ in `scripts/` and can be re-run or resumed individually.
 
 | # | Stage | What it does |
 |---|---|---|
-| 0 | `00-extract` | Resolve the toolchain archive (local zip → local parts → auto-download from the `toolchain-v1` release, always SHA256-verified), extract into `modules/` |
+| 0 | `00-extract` | Resolve the toolchain archive (local zip → local v1 parts → auto-download from `toolchain-v2`, falling back to `toolchain-v1`; v1 or v2 hash, always SHA256-verified), extract into `modules/` |
 | 1 | `01-restore-exec-bits` | `chmod +x` every ELF/script/binary, touch prebuilt host tools |
 | 2 | `01b-wrap-x86_64` | *aarch64 only:* rename each x86-64 binary to `*.x86_64` and leave a qemu-launching shim at its original path |
 | 3 | `01c-apply-patches` | Copy the `patches/eliteredux-source/` overlay (source-level fixes, e.g. the codegen batching/determinism work) into `modules/06-eliteredux-source/` |
 | 4 | `02-env` | Build the unified `devkitARM/` bin dir (symlink shim incl. bare `as`/`ld`), export `PATH`/`CPATH`/`CPLUS_INCLUDE_PATH` (+ native-JDK codegen path on aarch64), verify the toolchain |
-| 5 | `03-build` | Detached (`setsid nohup`) `make -j3` with `MAKE_EXIT=` recorded in `logs/build.log`; cleans 0-byte `.o` first, waits and reports |
-| 6 | `04-verify` | Data-pipeline assertions (generated ability data, ROM size, `.map`), copy the fresh ROM, run it 2500 frames in mGBA via the bundled Python 3.11 |
+| 5 | `03-build` | Detached (`setsid nohup`) `make -j$N` with `MAKE_EXIT=` recorded in `logs/build.log`; cleans 0-byte `.o` first, waits and reports. `N` = `ER_BUILD_JOBS`, else `nproc` on x86-64 and the native lane, else 3. A lock (`logs/.build.lock`) refuses a second concurrent build, and a failing `02-env` stops the build instead of compiling with a broken environment |
+| 6 | `04-verify` | Data-pipeline assertions (generated ability data, ROM size, `.map`), ROM sha256 (`logs/rom.sha256`), 2500-frame mGBA boot test via `scripts/boottest.py` that fails if the final frame is blank (fewer than 4 colors); frames saved to `logs/boot/` |
 
 Runner options:
 
@@ -62,7 +67,8 @@ Standalone helpers:
 bash scripts/selftest.sh            # smoke-test every toolchain component (~1 min)
 bash scripts/check-compile.sh FILE… # compile-check game sources (exact Makefile flags, -Werror)
 "$MOD_PY/bin/python3.11" scripts/boottest.py ROM [OUTDIR] [FRAMES]
-                                    # boot test with screenshots (out/logs/boot_f*.bmp)
+                                    # boot test with screenshots (OUTDIR/boot_f*.bmp)
+bash scripts/repack-archive.sh      # build the slim v2 archive from the v1 zip (maintainers)
 ```
 
 Useful after editing game source (incremental build, then boot test):
@@ -76,7 +82,7 @@ tail -f logs/build.log          # watch progress; grep MAKE_EXIT for completion
 
 | Scenario | x86_64 | aarch64 (this pipeline) |
 |---|---|---|
-| Full rebuild (fresh `build/`) | 15-30 min | **~20 min** at `-j3` with native-JDK codegen (~30 under phone load) |
+| Full rebuild (fresh `build/`) | **~2.5 min** at `-j4` (whole CI job ~4 min) | **~20 min** at `-j3` with native-JDK codegen (~30 under phone load); native lane is much faster |
 | Codegen phase alone | <30 s | **~4 s** batched, native JVM (~13-30 s if only the qemu JVM is available) |
 | Incremental C edit | seconds-minutes | ~1-2 min for a handful of files |
 
@@ -89,18 +95,26 @@ builds are incremental.
 
 ```
 run.sh                  stage runner
-archives/               SHA256SUMS (per part + joined archive). The archive
-                        itself (~447 MB) lives as the GitHub Release asset
-                        `toolchain-v1`; stage 0 downloads it automatically on
-                        first run (override with TOOLCHAIN_ARCHIVE_URL) or
-                        uses local parts / joined zip when present
+archives/               SHA256SUMS (v2 and v1 joined archives + v1 parts).
+                        The archive is a GitHub Release asset: slim v2
+                        (~300 MB, `toolchain-v2`, made by the manual
+                        "publish slim archive" workflow) or v1 (~447 MB,
+                        `toolchain-v1`). Stage 0 downloads it on first run
+                        (override with TOOLCHAIN_ARCHIVE_URL) or uses a
+                        local zip / parts. THIRD_PARTY_NOTICES.md lists
+                        what it bundles
 patches/                source-level overlays copied over modules/ by stage
                         01c (currently: tools/codegen batching + fixes)
 scripts/                one stage per script + fetch-x86_64-root.sh,
                         selftest.sh (toolchain smoke test), check-compile.sh,
-                        boottest.py (boot test with screenshots)
-.github/workflows/      CI: full pipeline (selftest -> build -> boot test)
-                        on every push, ROM attached as artifact
+                        boottest.py (boot test with screenshots),
+                        repack-archive.sh, native-lane-pins.sh (pinned,
+                        hash-checked native-lane downloads), termux/
+.github/workflows/      CI: lint (shellcheck, Python syntax), full pipeline
+                        (selftest -> build -> boot test) on ubuntu-24.04 with
+                        the archive cached, and the native arm64 byte-compare;
+                        docs-only pushes are skipped. ROM + boot frames are
+                        attached as artifacts
 docs/                   the package guides: SETUP, CODEGEN, PROJECT — path
                         mapping notes at the top of each file
 modules/                (extracted, gitignored) versioned components:
@@ -111,8 +125,8 @@ modules/                (extracted, gitignored) versioned components:
   05-python-mgba        scriptable mGBA emulator harness + libmgba
   06-eliteredux-source  the game source — edit here
   07-tools-notes        upstream test scripts, cheat harnesses, check-compile
-  08-agbcc              legacy compiler (kept for reference, unused)
-  09-reference-roms     older reference build
+  08-agbcc              legacy compiler, unused (v1 archive only)
+  09-reference-roms     older reference build (v1 archive only)
 ```
 
 `modules/` is fully regenerable from `archives/`, which is why it is not
@@ -139,7 +153,9 @@ PATH lookup, GCC's internal `cc1`/`collect2` execs, even this Makefile's
 `$(shell PATH=<broken> gcc --print-prog-name=cc1)` trick (the shims are
 deliberately PATH-independent). `scripts/fetch-x86_64-root.sh` builds the
 sysroot: Debian trixie base with dependency closure, plus the Ubuntu noble
-ffmpeg 6.1 libraries the mGBA harness needs.
+ffmpeg 6.1 libraries the mGBA harness needs. Every `.deb` is checked against
+the SHA256 in the signed-repo `Packages` index before it is unpacked, and all
+downloads use HTTPS.
 
 **Codegen does not pay the qemu tax**: `scripts/02-env.sh` prefers a native
 JDK (≥17) when one actually starts, and the codegen jars are class-version
@@ -165,11 +181,15 @@ Two supported workflows:
 
 ## Integrity and verification
 
-- `archives/SHA256SUMS` covers every part and the joined archive; stage 0
-  refuses to extract on mismatch.
-- Stage 5 is a real boot test (mGBA runs 2500 frames; a crash fails the
-  pipeline). It is not a gameplay playtest — see `docs/project/` for what
-  remains untested.
+- `archives/SHA256SUMS` covers the v2 archive, the v1 archive and every v1
+  part; stage 0 refuses to extract on mismatch. `scripts/repack-archive.sh`
+  rebuilds v2 from v1 byte-for-byte, so the v2 hash can be checked by anyone.
+- Stage 6 is a real boot test (mGBA runs 2500 frames; a crash or a blank
+  final frame fails the pipeline) and records the ROM sha256 in
+  `logs/rom.sha256` and, in CI, the job summary. It is not a gameplay
+  playtest — see `docs/project/` for what remains untested.
+- The native-lane downloads (Arm toolchain, protoc, poryscript) are pinned
+  and hash-checked in `scripts/native-lane-pins.sh`.
 
 ## Known quirks
 
@@ -187,15 +207,31 @@ Two supported workflows:
   the 57 per-file JVM spawns are one batched run (~4 s native / ~13-30 s
   under qemu, from ~330 s).
 
+## Native aarch64 lane
+
+`ER_ARM_TC=native` swaps the qemu-wrapped x86-64 GCC for Arm's
+aarch64-hosted arm-none-eabi 13.2.rel1 (`modules/10-native-gcc/`), so an
+aarch64 host compiles without emulation. The `native-arm64` CI job builds
+this way on a GitHub arm64 runner and fails if the ROM is not byte-identical
+to the x86-64 build. Status and history: [NATIVE-GCC-STATUS.md](NATIVE-GCC-STATUS.md).
+
+On Android, `scripts/termux/` sets the lane up in Termux and runs a small
+token-protected HTTP bridge so a PRoot session can trigger builds there; see
+[scripts/termux/README.md](scripts/termux/README.md). The bridge token is
+kept in `~/.config/toolchain-bridge/token` (mode 600), never on shared
+storage.
+
 ## Documentation
 
 - `docs/README.md` — documentation index + reading order
+- `THIRD_PARTY_NOTICES.md` — bundled components, their licenses and sources
 - `docs/README-SETUP.md` — deep dive: extraction format, environment,
   toolchain fixes, every build gotcha that actually happened, packaging notes
 - `docs/README-CODEGEN.md` — the textproto → C pipeline: edit rules, string
   length limits, jar targets, failure modes and recovery
 - `docs/project/` — the game-side docs, split by topic:
-  `fixes.md` (source fixes 3-157 with verification status),
+  `fixes.md` (source fixes 3-33 from the original package; the current
+  list lives with the source on the `eliteredux-source` branch),
   `game-changes.md` (Shedinja, SabreVoir, custom abilities, learnsets),
   `cheats.md` (emulator-verified cheat codes),
   `testing.md` (mGBA harness usage, struct-offset derivation),
